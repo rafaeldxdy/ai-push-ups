@@ -535,7 +535,7 @@
                         </div>
                         <div>
                             <h3 class="text-sm font-bold text-main">Google Drive</h3>
-                            <p class="text-[11px] text-muted-theme">Sincronização automática na nuvem</p>
+                            <p id="drive-last-sync-text" class="text-[11px] text-muted-theme">Nunca sincronizado</p>
                         </div>
                     </div>
                     <span id="drive-status-badge" class="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-full bg-slate-500/15 text-muted-theme">
@@ -582,7 +582,7 @@
             </button>
             <button onclick="switchTab('profile')" id="nav-profile" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-muted-theme hover:text-main transition">
                 <i data-lucide="user-cog" class="w-5 h-5"></i>
-                <span class="text-[11px] font-semibold mt-1">Perfil & Teste</span>
+                <span class="text-[11px] font-semibold mt-1">Perfil</span>
             </button>
         </div>
     </nav>
@@ -1978,6 +1978,7 @@
             const dot = document.getElementById('drive-status-dot');
             const label = document.getElementById('drive-status-label');
             const connectBtn = document.getElementById('btn-drive-connect');
+            const lastSyncEl = document.getElementById('drive-last-sync-text');
 
             if (!badge || !dot || !label || !connectBtn) return;
 
@@ -1993,6 +1994,16 @@
                 dot.className = 'w-1.5 h-1.5 rounded-full bg-slate-400';
                 label.textContent = 'Desconectado';
                 connectBtn.innerHTML = '<i data-lucide="log-in" class="w-3.5 h-3.5"></i><span>Conectar Drive</span>';
+            }
+
+            if (lastSyncEl) {
+                if (appState.sync && appState.sync.lastSyncAt) {
+                    const dt = new Date(appState.sync.lastSyncAt);
+                    const formatted = dt.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ' + dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                    lastSyncEl.textContent = `Última sincronização: ${formatted}`;
+                } else {
+                    lastSyncEl.textContent = 'Ainda não sincronizado';
+                }
             }
 
             lucide.createIcons();
