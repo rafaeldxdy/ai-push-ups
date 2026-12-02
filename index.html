@@ -545,7 +545,7 @@
                 </div>
 
                 <div class="grid grid-cols-2 gap-2.5">
-                    <button type="button" id="btn-drive-connect" onclick="connectGoogleDrive()" class="py-3 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs transition flex items-center justify-center gap-1.5 shadow-sm">
+                    <button type="button" id="btn-drive-connect" onclick="connectGoogleDrive(false)" class="py-3 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs transition flex items-center justify-center gap-1.5 shadow-sm">
                         <i data-lucide="log-in" class="w-3.5 h-3.5"></i>
                         <span>Conectar Drive</span>
                     </button>
@@ -769,7 +769,8 @@
                 },
                 sync: {
                     driveClientId: DEFAULT_DRIVE_CLIENT_ID,
-                    lastSyncAt: null
+                    lastSyncAt: null,
+                    autoConnected: false
                 },
                 history: []
             };
@@ -801,6 +802,7 @@
         let googleTokenExpiresAt = 0;
         let driveSyncFileId = null;
         let isSyncingDrive = false;
+        let autoSyncInterval = null;
         const DRIVE_SYNC_FILENAME = 'flexao-pro-sync.json';
 
         // ==================== STORAGE HELPERS ====================
@@ -829,7 +831,8 @@
                     sync: {
                         ...def.sync,
                         ...(parsed.sync || {}),
-                        driveClientId: savedClientId || DEFAULT_DRIVE_CLIENT_ID
+                        driveClientId: savedClientId || DEFAULT_DRIVE_CLIENT_ID,
+                        autoConnected: Boolean(parsed.sync?.autoConnected)
                     },
                     history: Array.isArray(parsed.history) ? parsed.history : []
                 };
@@ -1969,7 +1972,7 @@
             }).join('');
         }
 
-        // ==================== GOOGLE DRIVE SYNC ====================
+        // ==================== GOOGLE DRIVE SYNC (AUTOMATIC & SILENT) ====================
         function updateDriveSyncUI() {
             const badge = document.getElementById('drive-status-badge');
             const dot = document.getElementById('drive-status-dot');
@@ -1995,13 +1998,13 @@
             lucide.createIcons();
         }
 
-        function connectGoogleDrive() {
+        function connectGoogleDrive(silent = false) {
             const clientId = DEFAULT_DRIVE_CLIENT_ID;
             appState.sync.driveClientId = clientId;
             saveState(true);
 
             if (!window.google || !google.accounts || !google.accounts.oauth2) {
-                showToast('Serviço Google Identity ainda carregando. Tente novamente em instantes.');
+                if (!silent) showToast('Serviço Google Identity ainda carregando. Tente novamente em instantes.');
                 return;
             }
 
@@ -2013,25 +2016,75 @@
                         if (tokenResponse && tokenResponse.access_token) {
                             googleAccessToken = tokenResponse.access_token;
                             googleTokenExpiresAt = Date.now() + ((tokenResponse.expires_in || 3500) * 1000);
+                            appState.sync.autoConnected = true;
+                            localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
                             updateDriveSyncUI();
-                            showToast('Google Drive conectado! Sincronizando...');
-                            await syncGoogleDriveNow(false);
-                        } else {
+                            if (!silent) showToast('Google Drive conectado! Sincronizando...');
+                            await syncGoogleDriveNow(silent);
+                        } else if (!silent) {
                             showToast('Não foi possível obter autorização do Google Drive.');
                         }
                     }
                 });
-                tokenClient.requestAccessToken({ prompt: '' });
+                tokenClient.requestAccessToken({ prompt: silent ? 'none' : '' });
             } catch (err) {
-                showToast('Erro ao iniciar autenticação Google.');
+                if (!silent) showToast('Erro ao iniciar autenticação Google.');
             }
+        }
+
+        function startAutoDriveSync() {
+            if (autoSyncInterval) clearInterval(autoSyncInterval);
+
+            if (appState.sync && appState.sync.autoConnected) {
+                let attempts = 0;
+                const waitGsi = setInterval(() => {
+                    attempts++;
+                    if (window.google && google.accounts && google.accounts.oauth2) {
+                        clearInterval(waitGsi);
+                        connectGoogleDrive(true);
+                    } else if (attempts > 25) {
+                        clearInterval(waitGsi);
+                    }
+                }, 400);
+            }
+
+            autoSyncInterval = setInterval(() => {
+                if (!appState.sync || !appState.sync.autoConnected) return;
+                if (googleAccessToken && Date.now() < googleTokenExpiresAt - 60000) {
+                    syncGoogleDriveNow(true);
+                } else {
+                    connectGoogleDrive(true);
+                }
+            }, 180000);
+
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible' && appState.sync?.autoConnected) {
+                    if (googleAccessToken && Date.now() < googleTokenExpiresAt - 60000) {
+                        syncGoogleDriveNow(true);
+                    } else {
+                        connectGoogleDrive(true);
+                    }
+                }
+            });
+
+            window.addEventListener('online', () => {
+                if (appState.sync?.autoConnected) {
+                    if (googleAccessToken && Date.now() < googleTokenExpiresAt - 60000) {
+                        syncGoogleDriveNow(true);
+                    } else {
+                        connectGoogleDrive(true);
+                    }
+                }
+            });
         }
 
         async function syncGoogleDriveNow(silent = false) {
             if (isSyncingDrive) return;
             if (!googleAccessToken || Date.now() >= googleTokenExpiresAt) {
                 if (!silent) {
-                    connectGoogleDrive();
+                    connectGoogleDrive(false);
+                } else if (appState.sync?.autoConnected) {
+                    connectGoogleDrive(true);
                 }
                 return;
             }
@@ -2073,7 +2126,8 @@
                                 ...cloudData,
                                 sync: {
                                     driveClientId: DEFAULT_DRIVE_CLIENT_ID,
-                                    lastSyncAt: Date.now()
+                                    lastSyncAt: Date.now(),
+                                    autoConnected: true
                                 }
                             };
                             localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
@@ -2089,7 +2143,8 @@
                     ...appState,
                     sync: {
                         driveClientId: DEFAULT_DRIVE_CLIENT_ID,
-                        lastSyncAt: Date.now()
+                        lastSyncAt: Date.now(),
+                        autoConnected: true
                     }
                 };
 
@@ -2132,6 +2187,7 @@
                 }
 
                 appState.sync.lastSyncAt = Date.now();
+                appState.sync.autoConnected = true;
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
                 updateDriveSyncUI();
                 if (!silent) showToast('Sincronizado com o Google Drive!');
@@ -2271,6 +2327,7 @@
             setupPWA();
             renderAll();
             startReminderScheduler();
+            startAutoDriveSync();
         };
     </script>
 </body>
